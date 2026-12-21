@@ -193,7 +193,7 @@
   html {
     @apply bg-background text-foreground;
 
-    scrollbar-gutter: stable;
     scrollbar-width: thin;
+    scrollbar-gutter: stable;
   }
 }
