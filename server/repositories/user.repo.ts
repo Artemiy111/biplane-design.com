@@ -17,12 +17,12 @@ class UserRepo {
     return user
   }
 
-  async changePassword(userId: UserDb['id'], newPassword: string): Promise<UserDb> {
+  async changePassword(userId: UserDb['id'], newPassword: string) {
     const passwordHash = await hash(newPassword)
 
     const [user] = await db.update(users).set({
       passwordHash,
-    }).where(eq(users.id, userId)).returning()
+    }).where(eq(users.id, userId)).returning({ id: users.id, username: users.username })
     if (!user) throw new Error(`Could not find user with id '${userId}'`)
     return user
   }

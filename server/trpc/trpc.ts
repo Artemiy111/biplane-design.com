@@ -3,6 +3,7 @@ import type { H3Event } from 'h3'
 import { initTRPC, TRPCError } from '@trpc/server'
 
 import { sessionRepo } from '../repositories'
+import { setSessionCookie } from '../repositories/auth.repo'
 
 const t = initTRPC.context<typeof createContext>().create()
 
@@ -39,16 +40,8 @@ export async function createContext(event: H3Event) {
 
   const { session, user } = await sessionRepo.validateSessionToken(token)
 
-  if (session)
-    setCookie(event, 'token', token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      expires: session.expiresAt,
-      secure: import.meta.env.PROD as unknown as boolean,
-    })
-
-  if (!session) deleteCookie(event, 'token')
+  if (session) setSessionCookie(event, token, session.expiresAt)
+  else deleteCookie(event, 'token')
 
   return {
     event,
