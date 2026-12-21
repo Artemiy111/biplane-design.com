@@ -1,17 +1,15 @@
 import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
-import { and, count, eq, gt, gte, lt, lte, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 
-import type { ImageDb, ImageId, ProjectId } from '../db/schema'
+import type { ImageId, ProjectId } from '../db/schema'
 import type { CreateImageDto, ImageDto, UpdateImageDto } from '../types'
 
-import { db, type DbTransaction } from '../db'
+import { db } from '../db'
+import { reorder } from '../db/order'
+import { imageExtras } from '../db/queries'
 import { images } from '../db/schema'
 import { env } from '../utils/env'
 import { s3 } from '../utils/s3'
-
-export const imageExtras = {
-  url: sql<string>`${env.ENDPOINT_URL} || '/' || ${env.BUCKET_NAME} || '/' || ${images.projectId} || '/' || ${images.id}`.as('url'),
-}
 
 const getKey = (projectId: ProjectId, filename: string) => `${projectId}/${filename}`
 
@@ -36,13 +34,13 @@ class ImageRepo {
     }))
 
     await db.transaction(async (tx) => {
-      const [row] = await tx.select({ value: count() }).from(images).where(eq(images.projectId, dto.projectId))
+      const size = await tx.$count(images, eq(images.projectId, dto.projectId))
       await tx.insert(images).values({
         id: filename,
         projectId: dto.projectId,
         alt: dto.file.name,
         fit: dto.fit,
-        order: (row?.value ?? 0) + 1,
+        order: size + 1,
       })
     })
 
@@ -54,7 +52,7 @@ class ImageRepo {
       const model = await tx.query.images.findFirst({ where: eq(images.id, id) })
       if (!model) throw new Error(`Could not get image with id '${id}'`)
 
-      await this.move(tx, model, dto.order)
+      await reorder(tx, images, eq(images.projectId, model.projectId), model.order, dto.order)
       await tx.update(images).set({ alt: dto.alt, fit: dto.fit }).where(eq(images.id, id))
     })
 
@@ -72,37 +70,8 @@ class ImageRepo {
 
     await db.transaction(async (tx) => {
       await tx.delete(images).where(eq(images.id, id))
-      await tx.update(images)
-        .set({ order: sql`(${images.order} - 1) * 1000` })
-        .where(and(eq(images.projectId, model.projectId), gt(images.order, model.order)))
-      await tx.update(images)
-        .set({ order: sql`${images.order} / 1000` })
-        .where(and(eq(images.projectId, model.projectId), gte(images.order, 1000)))
+      await reorder(tx, images, eq(images.projectId, model.projectId), model.order)
     })
-  }
-
-  private async move(tx: DbTransaction, model: ImageDb, newOrder: number) {
-    if (model.order === newOrder) return
-
-    if (newOrder > model.order) {
-      await tx.update(images).set({ order: sql`(${images.order} - 1) * 1000` }).where(and(
-        eq(images.projectId, model.projectId),
-        gt(images.order, model.order),
-        lte(images.order, newOrder),
-      ))
-    }
-    else {
-      await tx.update(images).set({ order: sql`(${images.order} + 1) * 1000` }).where(and(
-        eq(images.projectId, model.projectId),
-        gte(images.order, newOrder),
-        lt(images.order, model.order),
-      ))
-    }
-
-    await tx.update(images).set({ order: newOrder }).where(eq(images.id, model.id))
-    await tx.update(images)
-      .set({ order: sql`${images.order} / 1000` })
-      .where(and(eq(images.projectId, model.projectId), gte(images.order, 1000)))
   }
 }
 
